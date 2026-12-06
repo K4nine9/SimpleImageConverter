@@ -58,6 +58,9 @@ class ImageConverterApp:
         self.root.minsize(600, 650)
 
         self.input_file = ""
+        # 複数ファイル選択時の対象一覧。単一選択・クリップボード時は空にする。
+        # input_file は常に先頭（または現在の対象）を指し、既存の単一ファイル処理と互換性を保つ。
+        self.input_files = []
         self.input_file_ext = "ファイル未入力…"
         self.output_file = ""
 
@@ -149,12 +152,13 @@ class ImageConverterApp:
             style="Info.TLabel")
         self.output_label.pack(side="left", fill="x", expand=True, padx=(0, 10))
 
-        output_btn = ttk.Button(
+        # 複数選択時は入力ごとに出力先を決めるため、このボタンを無効化する
+        self.output_btn = ttk.Button(
             output_content,
             text="ブラウズ…",
             command=self.select_output_file,
             style="Secondary.TButton")
-        output_btn.pack(side="right")
+        self.output_btn.pack(side="right")
 
         # Output format section
         format_frame = ttk.LabelFrame(main_container, text="出力形式", padding="15")
@@ -432,7 +436,11 @@ class ImageConverterApp:
         try:
             # 画像を開いてサイズを取得
             img = self.load_image(self.input_file)
-            width, height = img.size
+            try:
+                width, height = img.size
+            finally:
+                # サイズ取得のみに使うため、ファイルハンドルを解放する
+                img.close()
             self.original_aspect_ratio = width / height
             # リサイズの幅と高さの値を画像の実際のサイズに設定
             self.width_var.set(str(width))
@@ -522,8 +530,29 @@ class ImageConverterApp:
         elif format_type == 'eps':
             self.info_label.config(text="EPS format selected")
 
+    def update_input_display(self):
+        """選択中の入力ファイルをラベルに反映する"""
+        count = len(self.input_files)
+        if count <= 1:
+            self.input_label.config(text=self.input_file)
+            return
+        first_name = os.path.basename(self.input_file)
+        self.input_label.config(text=f"{count} ファイルを選択中 ({first_name} ほか)")
+
+    def update_output_state(self):
+        """入力選択数に応じて出力先の指定可否を切り替える"""
+        if len(self.input_files) > 1:
+            # 複数ファイルでは入力ごとに同名・同ディレクトリへ出力するため、
+            # 単一の出力先指定は意味を持たない。指定済みの値も破棄する。
+            self.output_file = ""
+            self.output_label.config(text="自動(各入力ファイルと同じ場所)")
+            self.output_btn.config(state="disabled")
+        else:
+            self.output_label.config(text="自動(入力ディレクトリと同じ)")
+            self.output_btn.config(state="normal")
+
     def select_input_file(self):
-        """Open file dialog to select input file"""
+        """Open file dialog to select one or more input files"""
         filetypes = [
             ("All Image Files", " ".join([f"*.{fmt}" for fmt in self.input_formats])),
             ("PNG files", "*.png"),
@@ -544,23 +573,44 @@ class ImageConverterApp:
         if SVG_AVAILABLE:
             filetypes.insert(-1, ("SVG files", "*.svg"))
 
-        filename = filedialog.askopenfilename(
+        filenames = filedialog.askopenfilenames(
             title="Select Input Image",
             filetypes=filetypes
         )
 
-        if filename:
-            self.input_file = filename
-            self.input_file_ext = os.path.splitext(filename)[1].lower()[1:]
-            self.input_format.config(text=self.input_file_ext)
-            self.input_label.config(text=filename)
-            self.status_var.set(f"Selected: {os.path.basename(filename)}")
+        # キャンセル時は空。選択済みの状態を維持する。
+        if not filenames:
+            return
+        # 一部プラットフォームでは文字列で返るため、タプルへ正規化する
+        if isinstance(filenames, str):
+            filenames = (filenames,)
 
-            # アスペクト比を計算して保存
-            self.calculate_aspect_ratio()
+        # ファイル選択をしたらクリップボード画像の状態は解除する
+        self.is_clipboard_image = False
+        self.input_files = list(filenames)
+        self.input_file = self.input_files[0]
+        self.input_file_ext = os.path.splitext(self.input_file)[1].lower()[1:]
+        self.input_format.config(text=self.input_file_ext)
+        self.update_input_display()
+        self.update_output_state()
+
+        count = len(self.input_files)
+        if count > 1:
+            self.status_var.set(f"選択: {count} ファイル")
+        else:
+            self.status_var.set(f"Selected: {os.path.basename(self.input_file)}")
+
+        # アスペクト比は先頭の画像から計算し、リサイズ初期値として使う
+        self.calculate_aspect_ratio()
 
     def select_output_file(self):
         """Open file dialog to select output file"""
+        if len(self.input_files) > 1:
+            messagebox.showinfo(
+                "情報",
+                "複数ファイル選択時は、各入力ファイルと同じ場所へ自動保存されます")
+            return
+
         if not self.input_file:
             messagebox.showwarning("Warning", "Please select an input file first")
             return
@@ -592,17 +642,48 @@ class ImageConverterApp:
             self.status_var.set(f"Output: {os.path.basename(filename)}")
 
     def convert_image(self):
-        """Convert the image"""
+        """Convert the selected image(s)"""
+        if self.is_clipboard_image:
+            self._convert_single()
+            return
 
-        if not self.input_file:
+        # input_files が空でも、input_file だけが設定されている既存の呼び出しに対応する
+        targets = list(self.input_files) or ([self.input_file] if self.input_file else [])
+        if not targets:
             messagebox.showerror("Error", "Please select an input file")
             return
 
-        if not self.is_clipboard_image:
-            if not os.path.exists(self.input_file):
-                messagebox.showerror("Error", "Input file does not exist")
-                return
+        if len(targets) > 1:
+            self._convert_multiple(targets)
+            return
 
+        self.input_file = targets[0]
+        if not os.path.exists(self.input_file):
+            messagebox.showerror("Error", "Input file does not exist")
+            return
+        self._convert_single()
+
+    def apply_resize(self, img):
+        """リサイズ設定を適用した画像を返す"""
+        if not self.resize_var.get():
+            return img
+
+        try:
+            target_width = int(self.width_var.get())
+            target_height = int(self.height_var.get())
+        except ValueError:
+            # 複数ファイル変換では同じ警告が繰り返されるが、
+            # 設定値の誤りを都度伝えることを優先する
+            messagebox.showwarning("Warning", "Invalid width/height values. Skipping resize.")
+            return img
+
+        if self.maintain_aspect.get():
+            img.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
+            return img
+        return img.resize((target_width, target_height), Image.Resampling.LANCZOS)
+
+    def _convert_single(self):
+        """現在の1件（単一ファイルまたはクリップボード）を変換する"""
         # Determine output file
         is_auto_output = False
         if not self.output_file:
@@ -642,18 +723,7 @@ class ImageConverterApp:
             else:
                 img = self.load_image(self.input_file)
 
-            # Apply resize if needed
-            if self.resize_var.get():
-                try:
-                    target_width = int(self.width_var.get())
-                    target_height = int(self.height_var.get())
-
-                    if self.maintain_aspect.get():
-                        img.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
-                    else:
-                        img = img.resize((target_width, target_height), Image.Resampling.LANCZOS)
-                except ValueError:
-                    messagebox.showwarning("Warning", "Invalid width/height values. Skipping resize.")
+            img = self.apply_resize(img)
 
             # Convert and save
             self.save_image(img, self.output_file, output_format)
@@ -669,6 +739,72 @@ class ImageConverterApp:
         except Exception as e:
             self.status_var.set("変換に失敗しました")
             messagebox.showerror("Error", f"変換に失敗しました:\n{str(e)}")
+
+    def _convert_multiple(self, input_files):
+        """複数ファイルを順次変換する
+
+        出力先は入力ファイルと同じディレクトリ・同じベース名（拡張子のみ変更）とし、
+        既存ファイルがある場合は開始前にまとめて上書き確認する。
+        """
+        output_format = self.format_var.get().lower()
+        outputs = [
+            f"{os.path.splitext(path)[0]}.{output_format}"
+            for path in input_files
+        ]
+
+        existing = [path for path in outputs if os.path.exists(path)]
+        if existing:
+            listed = "\n".join(f"・{os.path.basename(p)}" for p in existing[:10])
+            if len(existing) > 10:
+                listed += f"\n…ほか {len(existing) - 10} 件"
+            confirm = messagebox.askyesno(
+                "警告",
+                f"{len(existing)} 件のファイルが既に存在します。\n"
+                f"上書きしてよろしいですか？\n\n{listed}",
+                icon="warning"
+            )
+            if not confirm:
+                self.status_var.set("保存をキャンセルしました")
+                return
+
+        total = len(input_files)
+        succeeded = []
+        failed = []
+        for index, (source, destination) in enumerate(zip(input_files, outputs), start=1):
+            self.status_var.set(f"変換中… ({index}/{total})")
+            self.root.update()
+            try:
+                img = self.load_image(source)
+                if img is None:
+                    raise Exception("画像を読み込めませんでした")
+                try:
+                    img = self.apply_resize(img)
+                    self.save_image(img, destination, output_format)
+                finally:
+                    # 連続変換でファイルハンドルを溜めないよう都度解放する
+                    img.close()
+                succeeded.append(destination)
+            except Exception as e:
+                # 1件の失敗で残りを止めず、最後にまとめて報告する
+                failed.append((source, str(e)))
+
+        if failed:
+            self.status_var.set(f"変換完了 ({len(succeeded)}/{total}) 一部失敗")
+            detail = "\n".join(
+                f"・{os.path.basename(source)}: {error}"
+                for source, error in failed[:10]
+            )
+            if len(failed) > 10:
+                detail += f"\n…ほか {len(failed) - 10} 件"
+            messagebox.showerror(
+                "Error",
+                f"{len(failed)} 件の変換に失敗しました:\n\n{detail}")
+        else:
+            self.status_var.set("変換完了")
+            messagebox.showinfo("Success", f"{total} 件の画像を変換しました")
+
+        # 出力先は毎回自動決定するため、手動指定の状態は残さない
+        self.output_file = ""
 
     def load_image(self, filepath):
         """Load image from file, handling special formats"""
@@ -925,7 +1061,12 @@ class ImageConverterApp:
         self.is_clipboard_image = True
         img = self.load_image(filepath="")
         if img:
+            # クリップボード画像は単一入力として扱うため、複数選択の状態を解除する
+            self.input_files = []
             self.input_label.config(text="クリップボードから貼り付けられた画像")
+            self.output_btn.config(state="normal")
+            if not self.output_file:
+                self.output_label.config(text="自動(入力ディレクトリと同じ)")
             self.input_file = img
             self.input_file_ext = "png"
             self.input_format.config(text=self.input_file_ext.upper())

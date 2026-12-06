@@ -28,7 +28,11 @@
 ## Using the GUI
 
 ### Step 1: Select Input File
-Click the "Browse..." button in the **Input File** section to select an image file. 
+Click the "Browse..." button in the **Input File** section to select an image file.
+You can select multiple files at once; they are converted sequentially to each
+input's directory with the chosen extension. When multiple files are selected,
+the output location cannot be chosen manually (auto-save only), and any existing
+outputs are confirmed together before conversion starts.
 
 Supported input formats:
 - **Standard**: PNG, JPEG, GIF, BMP, TIFF, WebP, ICO

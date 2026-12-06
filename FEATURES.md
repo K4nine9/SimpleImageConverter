@@ -20,6 +20,9 @@
   - Native file browser dialog
   - Filters by supported image formats
   - Shows selected file path
+  - Multiple files can be selected and converted in one run
+  - Batch output goes to each input's directory with the new extension
+  - Existing outputs are confirmed together before conversion starts
   
 - **Output File Selection**:
   - Optional - auto-generates if not specified
