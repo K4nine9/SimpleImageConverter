@@ -92,6 +92,8 @@ venv\Scripts\activate.bat  # Windows
 python image_converter.py
 ```
 
+> **Windowsでの注意**: `py image_converter.py` で実行すると、スクリプト先頭のshebang（`#!/usr/bin/env python3`）が`py`ランチャーに解釈され、有効化中の仮想環境ではなくシステムのPythonが起動することがあります。その場合 `pystray` などの依存関係が見つからずエラーになります。仮想環境を使うときは `python image_converter.py` で実行してください。
+
 ### ビルド済みファイルを使う
 
 1. バイナリのダウンロード
