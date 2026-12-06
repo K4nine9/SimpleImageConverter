@@ -5,6 +5,7 @@ Converts between various image formats including png, jpeg, webp, eps, pdf, tiff
 """
 
 import os
+import sys
 from textwrap import fill
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -47,6 +48,17 @@ try:
     PSD_AVAILABLE = True
 except ImportError:
     PSD_AVAILABLE = False
+
+
+def resource_path(name):
+    """同梱リソースの絶対パスを返す
+
+    PyInstallerのonefile実行時は一時展開先（sys._MEIPASS）、通常実行時は
+    このスクリプトと同じディレクトリを基準にする。カレントディレクトリに
+    依存せずアイコンなどを読み込むために使う。
+    """
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
 
 
 class ImageConverterApp:
@@ -980,7 +992,7 @@ class ImageConverterApp:
         """トレイアイコンを設定"""
         # icon.pngファイルを読み込み
         try:
-            icon_image = Image.open('icon.png')
+            icon_image = Image.open(resource_path('icon.png'))
             # 32x32にリサイズ（トレイアイコンに適したサイズ）
             icon_image = icon_image.resize((32, 32), Image.Resampling.LANCZOS)
         except FileNotFoundError:
